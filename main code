@@ -1,0 +1,181 @@
+#include <Wire.h>
+#include "PID_v1.h"
+#include "I2Cdev.h"
+#include "MPU6050_6Axis_MotionApps20.h"
+#include "BluetoothSerial.h"
+
+BluetoothSerial SerialBT;
+
+MPU6050 mpu;
+
+//  MPU 
+bool dmpReady = false;
+uint8_t mpuIntStatus;
+uint16_t packetSize, fifoCount;
+uint8_t fifoBuffer[64];
+
+Quaternion q;
+VectorFloat gravity;
+float ypr[3];
+
+// PID 
+double originalSetpoint = 182;
+double setpoint = originalSetpoint;
+double input, output;
+
+double Kp = 22;
+double Ki = 140;
+double Kd = 1.5;
+
+PID pid(&input, &output, &setpoint, Kp, Ki, Kd, DIRECT);
+
+// ================= MOTOR =================
+#define ENA 14
+#define IN1 27
+#define IN2 26
+#define IN3 25
+#define IN4 33
+#define ENB 32
+
+#define CH_A 0
+#define CH_B 1
+#define MIN_ABS_SPEED 20
+
+// ================= ENCODERS =================
+#define ENC_LEFT 34
+#define ENC_RIGHT 35
+
+volatile long countLeft = 0;
+volatile long countRight = 0;
+
+void IRAM_ATTR encoderLeftISR() { countLeft++; }
+void IRAM_ATTR encoderRightISR() { countRight++; }
+
+// ================= INTERRUPT =================
+#define MPU_INT_PIN 4
+volatile bool mpuInterrupt = false;
+void IRAM_ATTR dmpDataReady() { mpuInterrupt = true; }
+
+// ================= CONTROL =================
+int moveOffset = 0;
+
+// ================= MOTOR CONTROL =================
+void moveMotor(int speed) {
+
+  if (speed > 0) {
+    digitalWrite(IN1, HIGH); digitalWrite(IN2, LOW);
+    digitalWrite(IN3, HIGH); digitalWrite(IN4, LOW);
+  } else {
+    digitalWrite(IN1, LOW); digitalWrite(IN2, HIGH);
+    digitalWrite(IN3, LOW); digitalWrite(IN4, HIGH);
+    speed = -speed;
+  }
+
+  speed = constrain(speed, MIN_ABS_SPEED, 255);
+
+  ledcWrite(CH_A, speed);
+  ledcWrite(CH_B, speed);
+}
+
+// ================= SETUP =================
+void setup() {
+
+  Serial.begin(115200);
+  SerialBT.begin("ESP32_ROBOT");
+
+  Wire.begin(21, 22);
+
+  // MPU
+  mpu.initialize();
+  mpu.dmpInitialize();
+
+  mpu.setXGyroOffset(368);
+  mpu.setYGyroOffset(150);
+  mpu.setZGyroOffset(-86);
+  mpu.setZAccelOffset(1136);
+
+  mpu.setDMPEnabled(true);
+
+  pinMode(MPU_INT_PIN, INPUT);
+  attachInterrupt(digitalPinToInterrupt(MPU_INT_PIN), dmpDataReady, RISING);
+
+  packetSize = mpu.dmpGetFIFOPacketSize();
+  dmpReady = true;
+
+  // PID
+  pid.SetMode(AUTOMATIC);
+  pid.SetSampleTime(10);
+  pid.SetOutputLimits(-255, 255);
+
+  // Motors
+  pinMode(IN1, OUTPUT); pinMode(IN2, OUTPUT);
+  pinMode(IN3, OUTPUT); pinMode(IN4, OUTPUT);
+
+  ledcSetup(CH_A, 1000, 8);
+  ledcSetup(CH_B, 1000, 8);
+  ledcAttachPin(ENA, CH_A);
+  ledcAttachPin(ENB, CH_B);
+
+  // Encoders
+  pinMode(ENC_LEFT, INPUT);
+  pinMode(ENC_RIGHT, INPUT);
+
+  attachInterrupt(digitalPinToInterrupt(ENC_LEFT), encoderLeftISR, CHANGE);
+  attachInterrupt(digitalPinToInterrupt(ENC_RIGHT), encoderRightISR, CHANGE);
+}
+
+// ================= LOOP =================
+void loop() {
+
+  // ===== BLUETOOTH CONTROL =====
+  if (SerialBT.available()) {
+    char cmd = SerialBT.read();
+
+    if (cmd == 'F') moveOffset = +2.5;
+    if (cmd == 'B') moveOffset = -3;
+    if (cmd == 'S') moveOffset = 0;
+  }
+
+  if (!dmpReady) return;
+
+  while (!mpuInterrupt && fifoCount < packetSize) {
+
+    // ===== ENCODER SPEED =====
+    long left = countLeft;
+    long right = countRight;
+
+    countLeft = 0;
+    countRight = 0;
+
+    int direction = (output > 0) ? 1 : -1;
+    int robotSpeed = direction * (left + right) / 2;
+
+    // ===== SIMPLE DEFENSE (NO SECOND PID) =====
+    setpoint = originalSetpoint 
+               + moveOffset 
+               - robotSpeed * 0.4;
+
+    // ===== PID =====
+    pid.Compute();
+    moveMotor(output);
+  }
+
+  mpuInterrupt = false;
+  mpuIntStatus = mpu.getIntStatus();
+  fifoCount = mpu.getFIFOCount();
+
+  if (mpuIntStatus & 0x02) {
+
+    while (fifoCount < packetSize)
+      fifoCount = mpu.getFIFOCount();
+
+    mpu.getFIFOBytes(fifoBuffer, packetSize);
+    fifoCount -= packetSize;
+
+    mpu.dmpGetQuaternion(&q, fifoBuffer);
+    mpu.dmpGetGravity(&gravity, &q);
+    mpu.dmpGetYawPitchRoll(ypr, &q, &gravity);
+
+    input = ypr[1] * 180 / M_PI + 180;
+  }
+}
