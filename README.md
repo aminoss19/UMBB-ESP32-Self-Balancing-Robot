@@ -24,7 +24,7 @@ A two-wheeled autonomous robot capable of maintaining vertical equilibrium using
 | **MPU6050** | 6-Axis Accelerometer/Gyroscope for tilt angle detection. |
 | **L298N Motor Driver** | H-Bridge driver to control motor speed and direction via PWM. |
 | **Geared DC Motors** | High-torque motors for rapid balance correction. |
-| **7.4V Li-ion Battery** | High-discharge power source for the motors and ESP32. |
+| **12.4V Li-ion Battery** | High-discharge power source for the motors and ESP32. |
 | **Chassis** | Custom-built vertical frame for two-wheel stability. |
 
 ## 💻 Software & Libraries
