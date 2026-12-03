@@ -1,6 +1,7 @@
 # UMBB-ESP32-Self-Balancing-Robot
 A two-wheeled balancing robot using PID control and Bluetooth maneuvering 
-by Zorgane aberraouf - bekkaye mohamed chames eddine - labiod mohamed tahar - kecita Mohamed salah - kessab ahmed achraf 
+by Zorgane aberraouf - bekkaye mohamed chames eddine - labiod mohamed tahar - kecita Mohamed salah - kessab ahmed achraf
+ 
 The Supervisor : Mr toubal alaa eddine
 
 
